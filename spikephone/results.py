@@ -1,0 +1,12 @@
+"""THROWAWAY. Turns the watch's CSV files into the results table. Usage: python results.py <folder>"""
+import glob, os, re, sys
+from statistics import median
+print("| Run | Median | Slowest 5% start at | Worst | Lost | Screen left | uAh used | Minutes |\n| --- | --- | --- | --- | --- | --- | --- | --- |")
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.csv")), key=os.path.getmtime):
+    t = open(f, encoding="utf-8").read(); rows = [l.split(",") for l in t.splitlines() if re.match(r"\d+,", l)]
+    all_ms = [int(r[2]) / 1000 for r in rows]; ms = sorted(x for x in all_ms if x >= 0)
+    power = [(int(a), int(u)) for a, u in re.findall(r"# power,(\d+),uAh=(-?\d+)", t)]; near = re.findall(r"nearby=(\w+)", t); left = re.search(r"paused (\d+)", t).group(1)
+    cell = [f"{median(ms):.0f} ms", f"{ms[int((len(ms) - 1) * .95)]:.0f} ms", f"{ms[-1]:.0f} ms"] if ms else ["-"] * 3
+    lost = f"{len(all_ms) - len(ms)} of {len(all_ms)}" if rows else "-"
+    use = [str(power[0][1] - power[-1][1]), f"{(power[-1][0] - power[0][0]) / 60:.1f}"] if len(power) > 1 else ["-", "-"]
+    print("| " + " | ".join([os.path.basename(f)[:-4] + f" (nearby {'/'.join(near)})", *cell, lost, left, *use]) + " |")

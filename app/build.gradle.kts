@@ -21,9 +21,11 @@ android {
     buildTypes { debug { applicationIdSuffix = ".demo"; versionNameSuffix = "-demo" }; release { if (signing.isNotEmpty()) signingConfig = signingConfigs.getByName("share"); isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     testOptions { unitTests.all { it.maxParallelForks = 3 } }
+    sourceSets["debug"].java.srcDir("../spikephone/shared") // THROWAWAY link speed test
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    debugImplementation("com.google.android.gms:play-services-wearable:20.0.1") // THROWAWAY link speed test
     // Tells the app when the watch thinks a workout is going on. Works offline.
     implementation("androidx.health:health-services-client:1.1.0")
     compileOnly("com.google.guava:guava:32.0.1-android") // Already inside the line above; the compiler only needs to see it.
