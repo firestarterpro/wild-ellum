@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -46,7 +47,7 @@ class SpikePhoneActivity : Activity(), MessageClient.OnMessageReceivedListener {
     override fun onMessageReceived(e: MessageEvent) {
         when (e.path) {
             Wire.PING -> {
-                messages.sendMessage(e.sourceNodeId, Wire.PONG, e.data) // First, so drawing never adds to the delay.
+                messages.sendMessage(e.sourceNodeId, Wire.PONG, e.data.also { it[Wire.BT] = if (Settings.Global.getInt(contentResolver, Settings.Global.BLUETOOTH_ON, 0) != 0) 1 else 2 }) // First, so drawing never adds to the delay.
                 val p = Wire.ping(e.data); crown = p.crown; tilt = p.tilt; pings++; watch = e.sourceNodeId
                 if (p.play && SystemClock.uptimeMillis() - buzzAt >= Wire.BUZZ_EVERY_MS) tap()
             }

@@ -13,6 +13,7 @@ object Wire {
     const val WATCH = "pals_spike_watch"
     const val PHONE = "pals_spike_phone"
     const val BUZZ_EVERY_MS = 3000L
+    const val BT = 25 // Byte of a ping where the phone writes its Bluetooth state: 1 on, 2 off.
 
     class Ping(val run: Int, val seq: Int, val sentNs: Long, val crown: Float, val tilt: Float, val play: Boolean)
 

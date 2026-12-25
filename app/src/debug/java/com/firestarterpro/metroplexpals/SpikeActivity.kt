@@ -59,7 +59,7 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
 
     private inner class Run(val tag: String, val hz: Int, val count: Int, val play: Boolean, val link: Boolean, val then: (() -> Unit)?) {
         val id = (System.currentTimeMillis() and 0x7fffffff).toInt()
-        val sent = LongArray(count); val rtt = LongArray(count) { -1 }
+        val sent = LongArray(count); val rtt = LongArray(count) { -1 }; val bt = ByteArray(count)
         var next = 0; var back = 0; var twice = 0; var late = 0; var top = -1; var failed = 0; var paused = 0
         val t0Up = SystemClock.uptimeMillis() + 500; val notes = ArrayList<String>(); val power = ArrayList<String>()
         var startNs = 0L; var endNs = 0L; var buzzAt = 0L; val buzz0 = buzzes; val turn0 = turns
@@ -117,6 +117,7 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     private fun note(r: Run, at: String) { r.notes += "$at: nearby=${phone?.isNearby} ${power()}" }
 
     private fun step(r: Run) {
+        if (r.play && r.link && r.back == 0 && r.next == 10 * r.hz) { Log.w(TAG, "ABORT ${r.tag}: no reply in 10 s"); run = null; status = "No replies: open Pals Spike on the phone, then hold again"; face.invalidate(); return }
         val n = r.next++
         if (r.play) face.invalidate() // The only thing that draws in a battery run, so both kinds draw the same amount.
         if (r.link) {
@@ -138,13 +139,13 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
         return "uAh=${battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)} uA=${battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)} pct=${battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)} plugged=${i?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)} tempC10=${i?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)}"
     }
     private fun finish(r: Run) {
-        note(r, "end"); val got = r.rtt.filter { it >= 0 }.sorted(); fun ms(q: Double) = if (got.isEmpty()) -1.0 else got[((got.size - 1) * q).toInt()] / 1e6
+        note(r, "end"); val got = r.rtt.filter { it >= 0 }.sorted(); fun ms(q: Double) = got.getOrNull(((r.count - 1) * q).toInt())?.let { it / 1e6 } ?: -1.0 // -1: that share was lost
         val secs = (r.endNs - r.startNs - 500_000_000) / 1e9
-        val line = if (r.link) "%s %d/s: median %.0f ms, slowest 5%% from %.0f ms, worst %.0f ms, lost %d of %d, failed %d, twice %d, out of order %d, buzzes %d, crown %d, paused %d, real rate %.1f/s".format(r.tag, r.hz, ms(.5), ms(.95), ms(1.0), r.count - got.size, r.count, r.failed, r.twice, r.late, buzzes - r.buzz0, turns - r.turn0, r.paused, (r.count - 1) / secs) else "${r.tag}: no link, buzzes ${buzzes - r.buzz0}, paused ${r.paused}"
+        val line = if (r.link) "%s %d/s: median %.0f ms, slowest 5%% from %.0f ms, worst %.0f ms, lost %d of %d, failed %d, twice %d, out of order %d, buzzes %d, crown %d, paused %d, real rate %.1f/s".format(r.tag, r.hz, ms(.5), ms(.95), (got.lastOrNull() ?: -1_000_000L) / 1e6, r.count - got.size, r.count, r.failed, r.twice, r.late, buzzes - r.buzz0, turns - r.turn0, r.paused, (r.count - 1) / secs) else "${r.tag}: no link, buzzes ${buzzes - r.buzz0}, paused ${r.paused}"
         val out = File(getExternalFilesDir(null), "spike").apply { mkdirs() }
         File(out, "${r.tag}-${r.hz}hz-${System.currentTimeMillis() / 1000}.csv").printWriter().use { w ->
             w.println("# $line"); r.notes.forEach { w.println("# $it") }; r.power.forEach { w.println("# power,$it") }
-            if (r.link) { w.println("seq,sent_us,rtt_us"); for (n in 0 until r.count) w.println("$n,${(r.sent[n] - r.startNs) / 1000},${if (r.rtt[n] < 0) -1 else r.rtt[n] / 1000}") }
+            if (r.link) { w.println("seq,sent_us,rtt_us,phone_bluetooth"); for (n in 0 until r.count) w.println("$n,${(r.sent[n] - r.startNs) / 1000},${if (r.rtt[n] < 0) -1 else r.rtt[n] / 1000},${r.bt[n]}") }
         }
         status = line; Log.i(TAG, "DONE $line"); run = null; face.invalidate(); r.then?.let { main.postDelayed(it, 2000) }
     }
@@ -153,9 +154,9 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     override fun onMessageReceived(e: MessageEvent) {
         val now = SystemClock.elapsedRealtimeNanos()
         when (e.path) {
-            Wire.PONG -> { val p = Wire.ping(e.data); val r = run ?: return; if (p.run != r.id) return
+            Wire.PONG -> { val p = Wire.ping(e.data); val r = run ?: return; if (p.run != r.id || now - p.sentNs > 10_000_000_000L) return // Over ten seconds is lost, the same for every message.
                 if (r.rtt[p.seq] >= 0) { r.twice++; return }
-                r.rtt[p.seq] = now - p.sentNs; r.back++; if (p.seq < r.top) r.late++ else r.top = p.seq }
+                r.rtt[p.seq] = now - p.sentNs; r.bt[p.seq] = e.data[Wire.BT]; r.back++; if (p.seq < r.top) r.late++ else r.top = p.seq }
             Wire.LEFT -> run?.let { it.paused++; it.notes += "phone app left the screen at ${it.next}" }
             Wire.TAP -> { buzz(); phone?.let { messages.sendMessage(it.id, Wire.FELT, e.data) } }
         }
