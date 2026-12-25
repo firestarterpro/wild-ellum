@@ -9,6 +9,7 @@ object Wire {
     const val CROWN = "/spike/crown"  // watch -> phone, the crown's running total
     const val TAP = "/spike/tap"      // phone -> watch: buzz, then answer with FELT
     const val FELT = "/spike/felt"
+    const val LEFT = "/spike/left"    // phone -> watch: the phone app left the screen, so silence is not a lost message
     const val WATCH = "pals_spike_watch"
     const val PHONE = "pals_spike_phone"
     const val BUZZ_EVERY_MS = 3000L

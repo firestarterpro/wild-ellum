@@ -36,7 +36,7 @@ import kotlin.math.sin
  *
  * Plain start: the crown moves the phone's dot, and a tap on the phone buzzes here.
  * Tap the watch: 500 messages at 10 a second, then at 20 (about 2 minutes).
- * Hold the watch: 15 minutes of play with the link, then 15 without it.
+ * Hold the watch: 15 minutes of play with the link and 15 without, in four blocks.
  * Speed run:   --es run test --ei hz 10 --ei count 500 --es tag bt
  * Battery run: --es run play --ei secs 900 --ez link true --es tag link
  */
@@ -54,13 +54,15 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     private var crownQueued = false
     private var status = "Looking for the phone"
     private var buzzes = 0
+    private var turns = 0
+    private var front = false
 
     private inner class Run(val tag: String, val hz: Int, val count: Int, val play: Boolean, val link: Boolean, val then: (() -> Unit)?) {
         val id = (System.currentTimeMillis() and 0x7fffffff).toInt()
         val sent = LongArray(count); val rtt = LongArray(count) { -1 }
         var next = 0; var back = 0; var twice = 0; var late = 0; var top = -1; var failed = 0; var paused = 0
         val t0Up = SystemClock.uptimeMillis() + 500; val notes = ArrayList<String>(); val power = ArrayList<String>()
-        var startNs = 0L; var endNs = 0L; var buzzAt = 0L; val buzz0 = buzzes
+        var startNs = 0L; var endNs = 0L; var buzzAt = 0L; val buzz0 = buzzes; val turn0 = turns
     }
     private var run: Run? = null
 
@@ -71,11 +73,11 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
         face = Face(this).apply { isFocusableInTouchMode = true; setOnClickListener { if (run == null) find { speed() } }; setOnLongClickListener { if (run == null) find { drain() }; true } }
         setContentView(face); face.requestFocus()
         messages.addListener(this)
-        find { accept(intent) }
+        if (b == null) find { accept(intent) } else find { } // Brought back by the system: do not repeat an old run.
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); find { accept(i) } }
-    override fun onResume() { super.onResume(); sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) } }
-    override fun onPause() { super.onPause(); sensors.unregisterListener(this); run?.let { it.paused++; it.notes += "left the screen at ${it.next}" } }
+    override fun onResume() { super.onResume(); front = true; sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) } }
+    override fun onPause() { super.onPause(); front = false; sensors.unregisterListener(this); run?.let { it.paused++; it.notes += "left the screen at ${it.next}" } }
     override fun onDestroy() { super.onDestroy(); messages.removeListener(this); main.removeCallbacksAndMessages(null) }
 
     private fun accept(i: Intent) {
@@ -88,7 +90,12 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     }
     private fun way() = if (phone?.isNearby == true) "bluetooth" else "network"
     private fun speed() = begin(Run(way(), 10, 500, false, true) { begin(Run(way(), 20, 500, false, true, null)) })
-    private fun drain() = begin(Run("battery-link", 20, 18_000, true, true) { begin(Run("battery-alone", 20, 18_000, true, false, null)) })
+    /** Link, none, none, link: warming up and a falling charge then weigh on both kinds equally. */
+    private fun drain() {
+        val plan = ArrayDeque(listOf(true, false, false, true))
+        fun next() { val on = plan.removeFirstOrNull() ?: return; begin(Run(if (on) "battery-link" else "battery-alone", 20, 9_000, true, on) { next() }) }
+        next()
+    }
 
     private fun find(then: () -> Unit) {
         Wearable.getCapabilityClient(this).getCapability(Wire.PHONE, CapabilityClient.FILTER_REACHABLE).addOnCompleteListener { t ->
@@ -103,7 +110,7 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     private fun begin(r: Run) {
         if (run != null) { Log.w(TAG, "busy, ignored ${r.tag}"); return }
         if (r.link && phone == null) { Log.w(TAG, "REFUSED ${r.tag}: no phone"); return }
-        run = r; note(r, "start"); r.startNs = SystemClock.elapsedRealtimeNanos(); Log.i(TAG, "BEGIN ${r.tag} hz=${r.hz} count=${r.count} play=${r.play} link=${r.link}")
+        run = r; if (!front) { r.paused++; r.notes += "started off the screen" }; note(r, "start"); r.startNs = SystemClock.elapsedRealtimeNanos(); Log.i(TAG, "BEGIN ${r.tag} hz=${r.hz} count=${r.count} play=${r.play} link=${r.link}")
         if (r.play) sample(r)
         main.postAtTime({ step(r) }, r.t0Up)
     }
@@ -111,6 +118,7 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
 
     private fun step(r: Run) {
         val n = r.next++
+        if (r.play) face.invalidate() // The only thing that draws in a battery run, so both kinds draw the same amount.
         if (r.link) {
             r.sent[n] = SystemClock.elapsedRealtimeNanos()
             val body = Wire.ping(Wire.Ping(r.id, n, r.sent[n], crown, tilt, r.play))
@@ -121,9 +129,9 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
         else { r.endNs = SystemClock.elapsedRealtimeNanos(); main.postDelayed({ find { finish(r) } }, 10_000) } // Anything slower than ten seconds counts as lost.
     }
     private fun sample(r: Run) {
-        if (run !== r) return
+        if (run !== r || r.next >= r.count) return
         r.power += "${(SystemClock.elapsedRealtimeNanos() - r.startNs) / 1_000_000_000},${power()}"
-        main.postDelayed({ sample(r) }, 30_000)
+        main.postDelayed({ sample(r) }, 5_000)
     }
     private fun power(): String {
         val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -132,7 +140,7 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
     private fun finish(r: Run) {
         note(r, "end"); val got = r.rtt.filter { it >= 0 }.sorted(); fun ms(q: Double) = if (got.isEmpty()) -1.0 else got[((got.size - 1) * q).toInt()] / 1e6
         val secs = (r.endNs - r.startNs - 500_000_000) / 1e9
-        val line = if (r.link) "%s %d/s: median %.0f ms, slowest 5%% from %.0f ms, worst %.0f ms, lost %d of %d, failed %d, twice %d, out of order %d, buzzes %d, paused %d, real rate %.1f/s".format(r.tag, r.hz, ms(.5), ms(.95), ms(1.0), r.count - got.size, r.count, r.failed, r.twice, r.late, buzzes - r.buzz0, r.paused, (r.count - 1) / secs) else "${r.tag}: no link, buzzes ${buzzes - r.buzz0}, paused ${r.paused}"
+        val line = if (r.link) "%s %d/s: median %.0f ms, slowest 5%% from %.0f ms, worst %.0f ms, lost %d of %d, failed %d, twice %d, out of order %d, buzzes %d, crown %d, paused %d, real rate %.1f/s".format(r.tag, r.hz, ms(.5), ms(.95), ms(1.0), r.count - got.size, r.count, r.failed, r.twice, r.late, buzzes - r.buzz0, turns - r.turn0, r.paused, (r.count - 1) / secs) else "${r.tag}: no link, buzzes ${buzzes - r.buzz0}, paused ${r.paused}"
         val out = File(getExternalFilesDir(null), "spike").apply { mkdirs() }
         File(out, "${r.tag}-${r.hz}hz-${System.currentTimeMillis() / 1000}.csv").printWriter().use { w ->
             w.println("# $line"); r.notes.forEach { w.println("# $it") }; r.power.forEach { w.println("# power,$it") }
@@ -148,15 +156,16 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
             Wire.PONG -> { val p = Wire.ping(e.data); val r = run ?: return; if (p.run != r.id) return
                 if (r.rtt[p.seq] >= 0) { r.twice++; return }
                 r.rtt[p.seq] = now - p.sentNs; r.back++; if (p.seq < r.top) r.late++ else r.top = p.seq }
+            Wire.LEFT -> run?.let { it.paused++; it.notes += "phone app left the screen at ${it.next}" }
             Wire.TAP -> { buzz(); phone?.let { messages.sendMessage(it.id, Wire.FELT, e.data) } }
         }
-        face.invalidate()
+        if (run?.play != true) face.invalidate()
     }
     private fun buzz() { buzzes++; vibrator.vibrate(VibrationEffect.createOneShot(40, 180)) }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
         if (e.action != MotionEvent.ACTION_SCROLL) return super.onGenericMotionEvent(e)
-        crown -= e.getAxisValue(MotionEvent.AXIS_SCROLL); face.invalidate()
+        crown -= e.getAxisValue(MotionEvent.AXIS_SCROLL); turns++; if (run?.play != true) face.invalidate()
         if (run == null && !crownQueued) { crownQueued = true; main.postAtTime({ crownQueued = false; crownSentAt = SystemClock.uptimeMillis(); phone?.let { messages.sendMessage(it.id, Wire.CROWN, Wire.crown(crown)) } }, crownSentAt + 50) } // At most 20 a second, always ending on the latest.
         return true
     }
@@ -174,7 +183,6 @@ class SpikeActivity : Activity(), MessageClient.OnMessageReceivedListener, Senso
             val text = run?.let { "${it.tag}\n${it.hz} a second\n${it.next} of ${it.count}\n${it.back} back" } ?: status
             val words = text.split("\n").flatMap { l -> l.split(" ").fold(mutableListOf("")) { out, s -> if ((out.last() + " " + s).length > 24) out.add(s) else out[out.size - 1] = (out.last() + " " + s).trim(); out } }
             words.forEachIndexed { i, s -> g.drawText(s, w, w + (i - (words.size - 1) / 2f) * w * .145f, p) }
-            if (run?.play == true) postInvalidateDelayed(33)
         }
     }
     private companion object { const val TAG = "PalsSpike" }

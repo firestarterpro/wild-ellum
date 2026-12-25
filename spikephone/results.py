@@ -9,4 +9,9 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.csv")), key=os.path.getmt
     cell = [f"{median(ms):.0f} ms", f"{ms[int((len(ms) - 1) * .95)]:.0f} ms", f"{ms[-1]:.0f} ms"] if ms else ["-"] * 3
     lost = f"{len(all_ms) - len(ms)} of {len(all_ms)}" if rows else "-"
     use = [str(power[0][1] - power[-1][1]), f"{(power[-1][0] - power[0][0]) / 60:.1f}"] if len(power) > 1 else ["-", "-"]
+    pw = [tuple(map(int, m)) for m in re.findall(r"# power,(\d+),uAh=(-?\d+) uA=(-?\d+) pct=-?\d+ plugged=(-?\d+)", t)]
+    steps = [abs(y[1] - x[1]) for x, y in zip(pw, pw[1:]) if y[1] != x[1]]
+    if steps: use[0] += f" (smallest step {min(steps)}, mean current {sum(p[2] for p in pw) / len(pw):.0f} uA)"
+    void = [w for w, b in (("plugged in", any(p[3] > 0 for p in pw)), ("counter rose", any(y[1] > x[1] for x, y in zip(pw, pw[1:]))), ("no counter", any(p[1] <= 0 for p in pw)), ("left screen", int(left) > 0)) if b]
+    if pw and void: use[0] = "VOID: " + ", ".join(void)
     print("| " + " | ".join([os.path.basename(f)[:-4] + f" (nearby {'/'.join(near)})", *cell, lost, left, *use]) + " |")

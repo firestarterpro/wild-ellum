@@ -34,7 +34,7 @@ class SpikePhoneActivity : Activity(), MessageClient.OnMessageReceivedListener {
         stage = Stage(this); setContentView(stage)
     }
     override fun onStart() { super.onStart(); messages.addListener(this); find() }
-    override fun onStop() { super.onStop(); messages.removeListener(this); Log.i(TAG, "phone app left the screen") }
+    override fun onStop() { super.onStop(); watch?.let { messages.sendMessage(it, Wire.LEFT, ByteArray(0)) }; messages.removeListener(this); Log.i(TAG, "phone app left the screen") }
 
     private fun find() {
         Wearable.getCapabilityClient(this).getCapability(Wire.WATCH, CapabilityClient.FILTER_REACHABLE).addOnCompleteListener { t ->
@@ -50,7 +50,7 @@ class SpikePhoneActivity : Activity(), MessageClient.OnMessageReceivedListener {
                 val p = Wire.ping(e.data); crown = p.crown; tilt = p.tilt; pings++; watch = e.sourceNodeId
                 if (p.play && SystemClock.uptimeMillis() - buzzAt >= Wire.BUZZ_EVERY_MS) tap()
             }
-            Wire.CROWN -> { crown = Wire.crown(e.data); watch = e.sourceNodeId }
+            Wire.CROWN -> { crown = Wire.crown(e.data); watch = e.sourceNodeId; Log.i(TAG, "CROWN $crown") }
             Wire.FELT -> { val ms = (SystemClock.elapsedRealtimeNanos() - Wire.time(e.data)) / 1e6; taps += ms; Log.i(TAG, "TAP %.1f ms".format(ms)) }
         }
         stage.invalidate()
